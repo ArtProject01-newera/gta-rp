@@ -1,19 +1,43 @@
-name: Build Game GTA RP
+name: Build & Test Game GTA RP
 
 on:
   push:
     branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Gunakan Node.js
+      - name: Ambil Kode Repositori
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - name: Install Dependencies
         run: npm install
+
+      - name: Cek Syntax Kode (Anti-Bug)
+        run: |
+          node --check server.js
+          node --check public/game.js
+
+      - name: Uji Coba Jalankan Server
+        run: |
+          node server.js &
+          SERVER_PID=$!
+          sleep 3
+          curl -f http://localhost:3000 || exit 1
+          kill $SERVER_PID
+
       - name: Jalankan Build
         run: npm run build
+
+      - name: Siapkan Paket Build untuk Diunduh (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: gta-rp-web-build
+          path: dist/
