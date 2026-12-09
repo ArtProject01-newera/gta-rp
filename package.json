@@ -1,0 +1,14 @@
+{
+  "name": "gta-rp-web-lite",
+  "version": "1.0.0",
+  "description": "Prototype Game Roleplay 3D Multiplayer dengan Voice Chat",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "echo 'Build selesai: Aplikasi siap dijalankan!'"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "socket.io": "^4.7.2"
+  }
+}
