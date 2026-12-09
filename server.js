@@ -7,42 +7,74 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-// Menyajikan file statis dari folder 'public'
 app.use(express.static(path.join(__dirname, 'public')));
 
 const players = {};
+let carState = {
+    x: 5,
+    y: 0.6,
+    z: -5,
+    rotationY: 0,
+    driverId: null
+};
 
 io.on('connection', (socket) => {
-    console.log(`Pemain bergabung: ${socket.id}`);
+    console.log(`Warga bergabung: ${socket.id}`);
 
-    // Data awal pemain (posisi & warna karakter)
     players[socket.id] = {
         id: socket.id,
+        name: `Warga_${socket.id.substring(0, 4)}`,
         x: 0,
         y: 1,
         z: 0,
         rotationY: 0,
-        color: Math.floor(Math.random() * 16777215)
+        color: Math.floor(Math.random() * 16777215),
+        inCar: false
     };
 
-    // Kirim data semua pemain yang sedang online ke pemain baru
+    // Kirim data pemain & kendaraan ke pemain yang baru masuk
     socket.emit('currentPlayers', players);
+    socket.emit('carUpdated', carState);
 
-    // Beri tahu pemain lain bahwa ada warga baru masuk kota
+    // Beri tahu pemain lain
     socket.broadcast.emit('newPlayer', players[socket.id]);
 
-    // Update pergerakan pemain
+    // Pergerakan Pemain
     socket.on('playerMovement', (movementData) => {
         if (players[socket.id]) {
             players[socket.id].x = movementData.x;
             players[socket.id].y = movementData.y;
             players[socket.id].z = movementData.z;
             players[socket.id].rotationY = movementData.rotationY;
+            players[socket.id].inCar = movementData.inCar || false;
             socket.broadcast.emit('playerMoved', players[socket.id]);
         }
     });
 
-    // --- FITUR ON-MIC (WebRTC Voice Signaling) ---
+    // Pergerakan & Status Mobil
+    socket.on('carMovement', (data) => {
+        carState = {
+            x: data.x,
+            y: data.y,
+            z: data.z,
+            rotationY: data.rotationY,
+            driverId: data.driverId
+        };
+        socket.broadcast.emit('carUpdated', carState);
+    });
+
+    // Chat & Roleplay Command (/me, /do)
+    socket.on('chatMessage', (msg) => {
+        const sender = players[socket.id];
+        if (!sender) return;
+        io.emit('chatMessage', {
+            senderId: socket.id,
+            senderName: sender.name,
+            text: msg
+        });
+    });
+
+    // --- FITUR ON-MIC (WebRTC Signaling) ---
     socket.on('voiceOffer', (data) => {
         io.to(data.target).emit('voiceOffer', {
             offer: data.offer,
@@ -64,9 +96,13 @@ io.on('connection', (socket) => {
         });
     });
 
-    // Saat pemain keluar kota
+    // Warga keluar
     socket.on('disconnect', () => {
-        console.log(`Pemain keluar: ${socket.id}`);
+        console.log(`Warga keluar: ${socket.id}`);
+        if (carState.driverId === socket.id) {
+            carState.driverId = null;
+            io.emit('carUpdated', carState);
+        }
         delete players[socket.id];
         io.emit('playerDisconnected', socket.id);
     });
