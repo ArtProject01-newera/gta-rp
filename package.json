@@ -1,11 +1,11 @@
 {
-  "name": "gta-rp-web-lite",
-  "version": "1.0.0",
-  "description": "Prototype Game Roleplay 3D Multiplayer dengan Voice Chat",
+  "name": "gta-rp-web",
+  "version": "1.1.0",
+  "description": "Game Roleplay 3D Multiplayer dengan Proximity Voice Chat, Kendaraan, dan Sistem Pekerjaan",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "echo 'Build selesai: Aplikasi siap dijalankan!'"
+    "build": "echo 'Build selesai: Aplikasi Kota RP siap dijalankan!'"
   },
   "dependencies": {
     "express": "^4.18.2",
