@@ -2,35 +2,72 @@ const socket = io();
 
 // 1. SETUP DUNIA 3D (THREE.JS)
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb); // Langit biru
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 40, 140);
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
 // Pencahayaan
 const light = new THREE.DirectionalLight(0xffffff, 1);
-light.position.set(10, 20, 10);
+light.position.set(20, 40, 20);
 scene.add(light);
-scene.add(new THREE.AmbientLight(0x404040));
+scene.add(new THREE.AmbientLight(0x505050));
 
 // Jalan Raya / Tanah Kota
-const groundGeo = new THREE.PlaneGeometry(100, 100);
-const groundMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+const groundGeo = new THREE.PlaneGeometry(160, 160);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x2c3e50 });
 const ground = new THREE.Mesh(groundGeo, groundMat);
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-// Gedung Sederhana sebagai patokan kota
-const buildingGeo = new THREE.BoxGeometry(8, 15, 8);
-const buildingMat = new THREE.MeshStandardMaterial({ color: 0x7f8c8d });
-const building = new THREE.Mesh(buildingGeo, buildingMat);
-building.position.set(-15, 7.5, -15);
-scene.add(building);
+// Grid Jalan & Gedung Kota
+const gridHelper = new THREE.GridHelper(160, 32, 0x7f8c8d, 0x34495e);
+scene.add(gridHelper);
 
-// 2. MANAJEMEN PEMAIN
+function createBuilding(x, z, w, h, d, color) {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const mat = new THREE.MeshStandardMaterial({ color });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, h / 2, z);
+    scene.add(mesh);
+}
+createBuilding(-18, -18, 10, 22, 10, 0x7f8c8d);
+createBuilding(22, -20, 12, 16, 12, 0x95a5a6);
+createBuilding(-22, 20, 14, 18, 10, 0x607d8b);
+
+// 2. KENDARAAN (MOBIL MERAH)
+const carGeo = new THREE.BoxGeometry(2.2, 1.2, 4.5);
+const carMat = new THREE.MeshStandardMaterial({ color: 0xe74c3c });
+const carMesh = new THREE.Mesh(carGeo, carMat);
+carMesh.position.set(5, 0.6, -5);
+scene.add(carMesh);
+
+let isDriving = false;
+let carDriverId = null;
+
+// 3. ZONA KERJA (LINGKARAN KUNING)
+const jobZoneGeo = new THREE.RingGeometry(1.6, 2.2, 32);
+const jobZoneMat = new THREE.MeshBasicMaterial({ color: 0xf1c40f, side: THREE.DoubleSide });
+const jobZone = new THREE.Mesh(jobZoneGeo, jobZoneMat);
+jobZone.rotation.x = -Math.PI / 2;
+jobZone.position.set(-8, 0.05, 5);
+scene.add(jobZone);
+
+let playerCash = 500;
+let lastWorkTime = 0;
+
+// 4. MANAJEMEN PEMAIN & AUDIO
 const otherPlayers = {};
+const playerAudios = {};
 let myPlayerMesh = null;
 
 function createCharacterMesh(color) {
@@ -53,13 +90,22 @@ socket.on('currentPlayers', (players) => {
 
 socket.on('newPlayer', (playerInfo) => {
     addOtherPlayer(playerInfo);
-    if (localStream) initiateVoiceCall(playerInfo.id); // Hubungkan suara ke pemain baru
+    if (localStream) initiateVoiceCall(playerInfo.id);
 });
 
 socket.on('playerMoved', (playerInfo) => {
     if (otherPlayers[playerInfo.id]) {
-        otherPlayers[playerInfo.id].position.set(playerInfo.x, 1, playerInfo.z);
+        otherPlayers[playerInfo.id].position.set(playerInfo.x, playerInfo.y, playerInfo.z);
         otherPlayers[playerInfo.id].rotation.y = playerInfo.rotationY;
+        otherPlayers[playerInfo.id].visible = !playerInfo.inCar;
+    }
+});
+
+socket.on('carUpdated', (data) => {
+    carDriverId = data.driverId;
+    if (!isDriving) {
+        carMesh.position.set(data.x, data.y, data.z);
+        carMesh.rotation.y = data.rotationY;
     }
 });
 
@@ -72,45 +118,168 @@ socket.on('playerDisconnected', (id) => {
         peerConnections[id].close();
         delete peerConnections[id];
     }
+    if (playerAudios[id]) {
+        playerAudios[id].remove();
+        delete playerAudios[id];
+    }
 });
 
 function addOtherPlayer(playerInfo) {
     const mesh = createCharacterMesh(playerInfo.color);
-    mesh.position.set(playerInfo.x, 1, playerInfo.z);
+    mesh.position.set(playerInfo.x, playerInfo.y, playerInfo.z);
+    mesh.visible = !playerInfo.inCar;
     scene.add(mesh);
     otherPlayers[playerInfo.id] = mesh;
 }
 
-// 3. KONTROL PERGERAKAN (WASD)
+// 5. KONTROL KEYBOARD & MASUK/KELUAR MOBIL
 const keys = {};
-window.addEventListener('keydown', (e) => keys[e.key.toLowerCase()] = true);
-window.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+const chatInput = document.getElementById('chat-input');
+
+window.addEventListener('keydown', (e) => {
+    // Jangan gerakkan karakter saat sedang mengetik chat
+    if (document.activeElement === chatInput) return;
+
+    const key = e.key.toLowerCase();
+    keys[key] = true;
+
+    // Tombol F untuk Masuk / Keluar Mobil
+    if (key === 'f' && myPlayerMesh) {
+        if (!isDriving) {
+            if (myPlayerMesh.position.distanceTo(carMesh.position) < 4.5 && !carDriverId) {
+                isDriving = true;
+                carDriverId = socket.id;
+                myPlayerMesh.visible = false;
+                emitMovement();
+                emitCarMovement();
+            }
+        } else {
+            isDriving = false;
+            carDriverId = null;
+            myPlayerMesh.visible = true;
+            myPlayerMesh.position.set(carMesh.position.x + 2.5, 1, carMesh.position.z);
+            emitMovement();
+            emitCarMovement();
+        }
+    }
+});
+
+window.addEventListener('keyup', (e) => {
+    keys[e.key.toLowerCase()] = false;
+});
+
+function emitMovement() {
+    socket.emit('playerMovement', {
+        x: myPlayerMesh.position.x,
+        y: myPlayerMesh.position.y,
+        z: myPlayerMesh.position.z,
+        rotationY: isDriving ? carMesh.rotation.y : myPlayerMesh.rotation.y,
+        inCar: isDriving
+    });
+}
+
+function emitCarMovement() {
+    socket.emit('carMovement', {
+        x: carMesh.position.x,
+        y: carMesh.position.y,
+        z: carMesh.position.z,
+        rotationY: carMesh.rotation.y,
+        driverId: carDriverId
+    });
+}
 
 function updateMovement() {
     if (!myPlayerMesh) return;
     let moved = false;
-    const speed = 0.2;
 
-    if (keys['w']) { myPlayerMesh.position.z -= speed; moved = true; }
-    if (keys['s']) { myPlayerMesh.position.z += speed; moved = true; }
-    if (keys['a']) { myPlayerMesh.position.x -= speed; moved = true; }
-    if (keys['d']) { myPlayerMesh.position.x += speed; moved = true; }
+    if (isDriving) {
+        const carSpeed = 0.45;
+        const turnSpeed = 0.04;
 
-    // Kamera mengikuti karakter dari belakang (Third-Person View)
-    camera.position.set(myPlayerMesh.position.x, myPlayerMesh.position.y + 5, myPlayerMesh.position.z + 10);
-    camera.lookAt(myPlayerMesh.position);
+        if (keys['w']) {
+            carMesh.position.x -= Math.sin(carMesh.rotation.y) * carSpeed;
+            carMesh.position.z -= Math.cos(carMesh.rotation.y) * carSpeed;
+            moved = true;
+        }
+        if (keys['s']) {
+            carMesh.position.x += Math.sin(carMesh.rotation.y) * carSpeed;
+            carMesh.position.z += Math.cos(carMesh.rotation.y) * carSpeed;
+            moved = true;
+        }
+        if (keys['a']) { carMesh.rotation.y += turnSpeed; moved = true; }
+        if (keys['d']) { carMesh.rotation.y -= turnSpeed; moved = true; }
 
-    if (moved) {
-        socket.emit('playerMovement', {
-            x: myPlayerMesh.position.x,
-            y: myPlayerMesh.position.y,
-            z: myPlayerMesh.position.z,
-            rotationY: myPlayerMesh.rotation.y
-        });
+        myPlayerMesh.position.copy(carMesh.position);
+        camera.position.set(carMesh.position.x, carMesh.position.y + 6, carMesh.position.z + 12);
+        camera.lookAt(carMesh.position);
+
+        if (moved) {
+            emitMovement();
+            emitCarMovement();
+        }
+    } else {
+        const walkSpeed = 0.2;
+        if (keys['w']) { myPlayerMesh.position.z -= walkSpeed; moved = true; }
+        if (keys['s']) { myPlayerMesh.position.z += walkSpeed; moved = true; }
+        if (keys['a']) { myPlayerMesh.position.x -= walkSpeed; moved = true; }
+        if (keys['d']) { myPlayerMesh.position.x += walkSpeed; moved = true; }
+
+        camera.position.set(myPlayerMesh.position.x, myPlayerMesh.position.y + 5, myPlayerMesh.position.z + 10);
+        camera.lookAt(myPlayerMesh.position);
+
+        if (moved) emitMovement();
     }
 }
 
-// 4. SISTEM ON-MIC / VOICE CHAT (WEBRTC)
+// 6. SISTEM PEKERJAAN
+function checkJobZone() {
+    if (!myPlayerMesh || isDriving) return;
+
+    if (myPlayerMesh.position.distanceTo(jobZone.position) < 2.5) {
+        document.getElementById('jobText').textContent = 'Pekerja Lapangan';
+        const now = Date.now();
+        if (now - lastWorkTime > 3000) {
+            playerCash += 50;
+            document.getElementById('cashText').textContent = playerCash;
+            lastWorkTime = now;
+        }
+    }
+}
+
+// 7. SISTEM CHAT ROLEPLAY (/me, /do)
+const chatMessages = document.getElementById('chat-messages');
+
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        if (document.activeElement === chatInput) {
+            const text = chatInput.value.trim();
+            if (text) {
+                socket.emit('chatMessage', text);
+                chatInput.value = '';
+            }
+            chatInput.blur();
+        } else {
+            chatInput.focus();
+        }
+    }
+});
+
+socket.on('chatMessage', (data) => {
+    const div = document.createElement('div');
+    if (data.text.startsWith('/me ')) {
+        div.className = 'rp-action';
+        div.textContent = `* ${data.senderName} ${data.text.substring(4)}`;
+    } else if (data.text.startsWith('/do ')) {
+        div.className = 'rp-do';
+        div.textContent = `* ${data.text.substring(4)} (( ${data.senderName} ))`;
+    } else {
+        div.innerHTML = `<b>${data.senderName}:</b> ${data.text}`;
+    }
+    chatMessages.appendChild(div);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+});
+
+// 8. SISTEM PROXIMITY VOICE CHAT (WEBRTC)
 let localStream = null;
 let isMicOn = false;
 const peerConnections = {};
@@ -123,10 +292,9 @@ micBtn.addEventListener('click', async () => {
             localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
             isMicOn = true;
             updateMicUI();
-            // Hubungkan suara ke semua pemain yang sudah ada di server
             Object.keys(otherPlayers).forEach(targetId => initiateVoiceCall(targetId));
         } catch (err) {
-            alert('Gagal mengakses mikrofon! Pastikan izin mic di browser aktif.');
+            alert('Gagal mengakses mikrofon! Pastikan izin mic di browser aktif & menggunakan HTTPS.');
         }
     } else {
         isMicOn = !isMicOn;
@@ -170,6 +338,7 @@ function createPeerConnection(targetId) {
         const audio = document.createElement('audio');
         audio.srcObject = event.streams[0];
         audio.autoplay = true;
+        playerAudios[targetId] = audio;
     };
 
     return pc;
@@ -193,10 +362,31 @@ socket.on('iceCandidate', async (data) => {
     if (pc) await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
 });
 
-// LOOP ANIMASI GAME
+function updateProximityVoice() {
+    if (!myPlayerMesh) return;
+    const maxDistance = 25;
+
+    Object.keys(otherPlayers).forEach((id) => {
+        const otherMesh = otherPlayers[id];
+        const audioEl = playerAudios[id];
+
+        if (otherMesh && audioEl) {
+            const distance = myPlayerMesh.position.distanceTo(otherMesh.position);
+            if (distance >= maxDistance) {
+                audioEl.volume = 0;
+            } else {
+                audioEl.volume = 1 - (distance / maxDistance);
+            }
+        }
+    });
+}
+
+// LOOP UTAMA
 function animate() {
     requestAnimationFrame(animate);
     updateMovement();
+    checkJobZone();
+    updateProximityVoice();
     renderer.render(scene, camera);
 }
 animate();
