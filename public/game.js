@@ -16,20 +16,17 @@ window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Pencahayaan
 const light = new THREE.DirectionalLight(0xffffff, 1);
 light.position.set(20, 40, 20);
 scene.add(light);
 scene.add(new THREE.AmbientLight(0x505050));
 
-// Jalan Raya / Tanah Kota
 const groundGeo = new THREE.PlaneGeometry(160, 160);
 const groundMat = new THREE.MeshStandardMaterial({ color: 0x2c3e50 });
 const ground = new THREE.Mesh(groundGeo, groundMat);
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-// Grid Jalan & Gedung Kota
 const gridHelper = new THREE.GridHelper(160, 32, 0x7f8c8d, 0x34495e);
 scene.add(gridHelper);
 
@@ -44,7 +41,7 @@ createBuilding(-18, -18, 10, 22, 10, 0x7f8c8d);
 createBuilding(22, -20, 12, 16, 12, 0x95a5a6);
 createBuilding(-22, 20, 14, 18, 10, 0x607d8b);
 
-// 2. KENDARAAN (MOBIL MERAH)
+// 2. KENDARAAN
 const carGeo = new THREE.BoxGeometry(2.2, 1.2, 4.5);
 const carMat = new THREE.MeshStandardMaterial({ color: 0xe74c3c });
 const carMesh = new THREE.Mesh(carGeo, carMat);
@@ -54,7 +51,7 @@ scene.add(carMesh);
 let isDriving = false;
 let carDriverId = null;
 
-// 3. ZONA KERJA (LINGKARAN KUNING)
+// 3. ZONA KERJA
 const jobZoneGeo = new THREE.RingGeometry(1.6, 2.2, 32);
 const jobZoneMat = new THREE.MeshBasicMaterial({ color: 0xf1c40f, side: THREE.DoubleSide });
 const jobZone = new THREE.Mesh(jobZoneGeo, jobZoneMat);
@@ -65,7 +62,7 @@ scene.add(jobZone);
 let playerCash = 500;
 let lastWorkTime = 0;
 
-// 4. MANAJEMEN PEMAIN & AUDIO
+// 4. MANAJEMEN PEMAIN
 const otherPlayers = {};
 const playerAudios = {};
 let myPlayerMesh = null;
@@ -132,41 +129,53 @@ function addOtherPlayer(playerInfo) {
     otherPlayers[playerInfo.id] = mesh;
 }
 
-// 5. KONTROL KEYBOARD & MASUK/KELUAR MOBIL
+// 5. KONTROL KEYBOARD & LAYAR SENTUH ANDROID
 const keys = {};
 const chatInput = document.getElementById('chat-input');
 
-window.addEventListener('keydown', (e) => {
-    // Jangan gerakkan karakter saat sedang mengetik chat
-    if (document.activeElement === chatInput) return;
-
-    const key = e.key.toLowerCase();
-    keys[key] = true;
-
-    // Tombol F untuk Masuk / Keluar Mobil
-    if (key === 'f' && myPlayerMesh) {
-        if (!isDriving) {
-            if (myPlayerMesh.position.distanceTo(carMesh.position) < 4.5 && !carDriverId) {
-                isDriving = true;
-                carDriverId = socket.id;
-                myPlayerMesh.visible = false;
-                emitMovement();
-                emitCarMovement();
-            }
-        } else {
-            isDriving = false;
-            carDriverId = null;
-            myPlayerMesh.visible = true;
-            myPlayerMesh.position.set(carMesh.position.x + 2.5, 1, carMesh.position.z);
+function toggleCar() {
+    if (!myPlayerMesh) return;
+    if (!isDriving) {
+        if (myPlayerMesh.position.distanceTo(carMesh.position) < 4.5 && !carDriverId) {
+            isDriving = true;
+            carDriverId = socket.id;
+            myPlayerMesh.visible = false;
             emitMovement();
             emitCarMovement();
         }
+    } else {
+        isDriving = false;
+        carDriverId = null;
+        myPlayerMesh.visible = true;
+        myPlayerMesh.position.set(carMesh.position.x + 2.5, 1, carMesh.position.z);
+        emitMovement();
+        emitCarMovement();
     }
+}
+
+window.addEventListener('keydown', (e) => {
+    if (document.activeElement === chatInput) return;
+    const key = e.key.toLowerCase();
+    keys[key] = true;
+    if (key === 'f') toggleCar();
 });
 
 window.addEventListener('keyup', (e) => {
     keys[e.key.toLowerCase()] = false;
 });
+
+// Event Touch untuk Android
+document.querySelectorAll('.ctrl-btn[data-key]').forEach((btn) => {
+    const key = btn.getAttribute('data-key');
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
+    btn.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; });
+    btn.addEventListener('mousedown', () => keys[key] = true);
+    btn.addEventListener('mouseup', () => keys[key] = false);
+});
+
+const btnMobileCar = document.getElementById('btnMobileCar');
+btnMobileCar.addEventListener('touchstart', (e) => { e.preventDefault(); toggleCar(); });
+btnMobileCar.addEventListener('click', toggleCar);
 
 function emitMovement() {
     socket.emit('playerMovement', {
@@ -234,9 +243,8 @@ function updateMovement() {
 // 6. SISTEM PEKERJAAN
 function checkJobZone() {
     if (!myPlayerMesh || isDriving) return;
-
     if (myPlayerMesh.position.distanceTo(jobZone.position) < 2.5) {
-        document.getElementById('jobText').textContent = 'Pekerja Lapangan';
+        document.getElementById('jobText').textContent = 'Pekerja';
         const now = Date.now();
         if (now - lastWorkTime > 3000) {
             playerCash += 50;
@@ -246,21 +254,17 @@ function checkJobZone() {
     }
 }
 
-// 7. SISTEM CHAT ROLEPLAY (/me, /do)
+// 7. CHAT ROLEPLAY
 const chatMessages = document.getElementById('chat-messages');
 
-window.addEventListener('keydown', (e) => {
+chatInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
-        if (document.activeElement === chatInput) {
-            const text = chatInput.value.trim();
-            if (text) {
-                socket.emit('chatMessage', text);
-                chatInput.value = '';
-            }
-            chatInput.blur();
-        } else {
-            chatInput.focus();
+        const text = chatInput.value.trim();
+        if (text) {
+            socket.emit('chatMessage', text);
+            chatInput.value = '';
         }
+        chatInput.blur();
     }
 });
 
@@ -279,7 +283,7 @@ socket.on('chatMessage', (data) => {
     chatMessages.scrollTop = chatMessages.scrollHeight;
 });
 
-// 8. SISTEM PROXIMITY VOICE CHAT (WEBRTC)
+// 8. PROXIMITY VOICE CHAT
 let localStream = null;
 let isMicOn = false;
 const peerConnections = {};
@@ -294,7 +298,7 @@ micBtn.addEventListener('click', async () => {
             updateMicUI();
             Object.keys(otherPlayers).forEach(targetId => initiateVoiceCall(targetId));
         } catch (err) {
-            alert('Gagal mengakses mikrofon! Pastikan izin mic di browser aktif & menggunakan HTTPS.');
+            alert('Gagal akses mic! Pastikan izin mikrofon di browser Android aktif & link memakai HTTPS.');
         }
     } else {
         isMicOn = !isMicOn;
@@ -308,7 +312,7 @@ function updateMicUI() {
         micBtn.textContent = '🎙️ Mic: HIDUP (On-Mic)';
         micBtn.className = 'mic-on';
     } else {
-        micBtn.textContent = '🎙️ Mic: MATI (Klik untuk On-Mic)';
+        micBtn.textContent = '🎙️ Mic: MATI (On-Mic)';
         micBtn.className = 'mic-off';
     }
 }
@@ -381,7 +385,6 @@ function updateProximityVoice() {
     });
 }
 
-// LOOP UTAMA
 function animate() {
     requestAnimationFrame(animate);
     updateMovement();
